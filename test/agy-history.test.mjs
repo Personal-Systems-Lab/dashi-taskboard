@@ -83,7 +83,7 @@ async function createFixture(profileSpecs) {
     );
   }
 
-  return { projectsDirectory, profileRoots };
+  return { projectsDirectory, profileRoots, databasePaths };
 }
 
 test("project aggregation groups profiles by normalized workspace and exposes recent work evidence", async () => {
@@ -154,13 +154,28 @@ test("cached transcript summaries re-read changed AGY project metadata", async (
   const first = await service.listSessions();
   assert.equal(first[0].projectName, "Original project name");
 
-  const projectFile = path.join(fixture.projectsDirectory, "project-a.json");
-  await writeFile(projectFile, JSON.stringify({ id: "project-a", name: "Updated project name" }), "utf8");
-  const projectStat = await stat(projectFile);
-  await utimes(projectFile, new Date(projectStat.mtimeMs + 3_000), new Date(projectStat.mtimeMs + 3_000));
+  const database = new DatabaseSync(fixture.databasePaths.dreamly);
+  database.prepare(
+    "update conversation_summaries set project_id = ?, workspace_uris = ? where conversation_id = ?",
+  ).run("project-b", JSON.stringify(["file:///workspace/cache-updated"]), "session-cache");
+  database.close();
+
+  await writeFile(
+    path.join(fixture.projectsDirectory, "project-b.json"),
+    JSON.stringify({ id: "project-b", name: "Updated project name" }),
+    "utf8",
+  );
+  const dbStat = await stat(fixture.databasePaths.dreamly);
+  await utimes(
+    fixture.databasePaths.dreamly,
+    new Date(dbStat.mtimeMs + 3_000),
+    new Date(dbStat.mtimeMs + 3_000),
+  );
 
   const second = await service.listSessions();
+  assert.equal(second[0].projectId, "project-b");
   assert.equal(second[0].projectName, "Updated project name");
+  assert.deepEqual(second[0].workspacePaths, ["/workspace/cache-updated"]);
   assert.equal(second[0].latestUserMessage, "Inspect the project metadata cache.");
   assert.match(second[0].latestAgentMessage, /stale project ownership/);
 });
