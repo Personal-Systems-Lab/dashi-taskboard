@@ -50,6 +50,7 @@ import { TaskboardDatabase } from "./database.mjs";
 import { createJiraConfigStore } from "./jira-config.mjs";
 import { createJiraIntegration } from "./jira-integration.mjs";
 import { ProjectSummaryService } from "./project-summary.mjs";
+import { createAgyHistoryService } from "./agy-history.mjs";
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const execFileAsync = promisify(execFile);
@@ -1384,6 +1385,9 @@ export function createTaskboardServer(options = {}) {
   );
   const routePrefix = resolved.instanceToken ? `/${resolved.instanceToken}` : "";
   const database = new TaskboardDatabase(resolved.databasePath);
+  const agyHistory = options.agyHistoryService ?? createAgyHistoryService({
+    profileRoots: options.agyHistoryProfileRoots ?? process.env.DASHI_AGY_PROFILE_ROOTS,
+  });
   const events = new EventHub();
   let clientStorageWrite = Promise.resolve();
 
@@ -2175,6 +2179,125 @@ export function createTaskboardServer(options = {}) {
           return sendJson(response, 201, { thread });
         }
         return methodNotAllowed(response, ["GET", "POST"]);
+      }
+
+
+      if (pathname === "/api/local/agy-history/profiles") {
+        if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+        if (url.searchParams.size > 0) {
+          throw new ApiError(400, "UNKNOWN_QUERY_PARAMETER", "Profile overview does not accept query parameters.");
+        }
+        return sendJson(response, 200, await agyHistory.getOverview());
+      }
+
+      if (pathname === "/api/local/agy-history/projects") {
+        if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+        for (const key of url.searchParams.keys()) {
+          if (key !== "profile") {
+            throw new ApiError(400, "UNKNOWN_QUERY_PARAMETER", "Unsupported AGY project filter.");
+          }
+        }
+        return sendJson(response, 200, await agyHistory.listProjects({
+          profile: url.searchParams.get("profile") || undefined,
+        }));
+      }
+
+      if (pathname === "/api/local/agy-history/sessions") {
+        if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+        for (const key of url.searchParams.keys()) {
+          if (key !== "profile" && key !== "q" && key !== "status") {
+            throw new ApiError(400, "UNKNOWN_QUERY_PARAMETER", "Unsupported AGY session filter.");
+          }
+        }
+        const sessions = await agyHistory.listSessions({
+          profile: url.searchParams.get("profile") || undefined,
+          query: url.searchParams.get("q") || "",
+          status: url.searchParams.get("status") || "",
+        });
+        return sendJson(response, 200, { sessions });
+      }
+
+      if (pathname === "/api/local/agy-history/trash") {
+        if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+        for (const key of url.searchParams.keys()) {
+          if (key !== "profile") {
+            throw new ApiError(400, "UNKNOWN_QUERY_PARAMETER", "Unsupported AGY Trash filter.");
+          }
+        }
+        return sendJson(response, 200, {
+          items: await agyHistory.listTrash(url.searchParams.get("profile") || undefined),
+        });
+      }
+
+      const agyTrashSessionRoute = pathname.match(/^\/api\/local\/agy-history\/sessions\/([^/]+)\/([^/]+)\/trash$/);
+      if (agyTrashSessionRoute) {
+        if (request.method !== "POST") return methodNotAllowed(response, ["POST"]);
+        if (url.searchParams.size > 0) {
+          throw new ApiError(400, "UNKNOWN_QUERY_PARAMETER", "Trash action does not accept query parameters.");
+        }
+        const profile = decodeRouteSegment(agyTrashSessionRoute[1], "Profile");
+        const sessionId = decodeRouteSegment(agyTrashSessionRoute[2], "Session id");
+        const result = await agyHistory.trashSession(profile, sessionId, await readJson(request));
+        return sendJson(response, 200, result);
+      }
+
+      const agyRestoreRoute = pathname.match(/^\/api\/local\/agy-history\/trash\/([^/]+)\/([^/]+)\/restore$/);
+      if (agyRestoreRoute) {
+        if (request.method !== "POST") return methodNotAllowed(response, ["POST"]);
+        if (url.searchParams.size > 0) {
+          throw new ApiError(400, "UNKNOWN_QUERY_PARAMETER", "Restore action does not accept query parameters.");
+        }
+        const profile = decodeRouteSegment(agyRestoreRoute[1], "Profile");
+        const sessionId = decodeRouteSegment(agyRestoreRoute[2], "Session id");
+        return sendJson(response, 200, await agyHistory.restoreSession(profile, sessionId));
+      }
+
+      const agyPurgeRoute = pathname.match(/^\/api\/local\/agy-history\/trash\/([^/]+)\/([^/]+)$/);
+      if (agyPurgeRoute) {
+        if (request.method !== "DELETE") return methodNotAllowed(response, ["DELETE"]);
+        if (url.searchParams.size > 0) {
+          throw new ApiError(400, "UNKNOWN_QUERY_PARAMETER", "Purge action does not accept query parameters.");
+        }
+        const profile = decodeRouteSegment(agyPurgeRoute[1], "Profile");
+        const sessionId = decodeRouteSegment(agyPurgeRoute[2], "Session id");
+        return sendJson(response, 200, await agyHistory.purgeSession(profile, sessionId, await readJson(request)));
+      }
+
+      const agySessionRoute = pathname.match(/^\/api\/local\/agy-history\/sessions\/([^/]+)\/([^/]+)$/);
+      if (agySessionRoute) {
+        if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+        for (const key of url.searchParams.keys()) {
+          if (key !== "beforeStep") {
+            throw new ApiError(400, "UNKNOWN_QUERY_PARAMETER", "Unsupported AGY session detail parameter.");
+          }
+        }
+        const profile = decodeRouteSegment(agySessionRoute[1], "Profile");
+        const sessionId = decodeRouteSegment(agySessionRoute[2], "Session id");
+        const rawBeforeStep = url.searchParams.get("beforeStep");
+        const beforeStep = rawBeforeStep === null ? undefined : Number(rawBeforeStep);
+        if (beforeStep !== undefined && !Number.isSafeInteger(beforeStep)) {
+          throw new ApiError(400, "INVALID_BEFORE_STEP", "beforeStep must be an integer.");
+        }
+        return sendJson(response, 200, await agyHistory.getSession(profile, sessionId, { beforeStep }));
+      }
+
+      const agyTaskLogsRoute = pathname.match(/^\/api\/local\/agy-history\/sessions\/([^/]+)\/([^/]+)\/tasks$/);
+      if (agyTaskLogsRoute) {
+        if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+        assertNoQuery(url.searchParams, "GET /api/local/agy-history/sessions/:profile/:id/tasks");
+        const profile = decodeRouteSegment(agyTaskLogsRoute[1], "Profile");
+        const sessionId = decodeRouteSegment(agyTaskLogsRoute[2], "Session id");
+        return sendJson(response, 200, await agyHistory.listTaskLogs(profile, sessionId));
+      }
+
+      const agyTaskLogRoute = pathname.match(/^\/api\/local\/agy-history\/sessions\/([^/]+)\/([^/]+)\/tasks\/([^/]+)$/);
+      if (agyTaskLogRoute) {
+        if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+        assertNoQuery(url.searchParams, "GET /api/local/agy-history/sessions/:profile/:id/tasks/:name");
+        const profile = decodeRouteSegment(agyTaskLogRoute[1], "Profile");
+        const sessionId = decodeRouteSegment(agyTaskLogRoute[2], "Session id");
+        const taskLogName = decodeRouteSegment(agyTaskLogRoute[3], "Task log name");
+        return sendJson(response, 200, await agyHistory.readTaskLog(profile, sessionId, taskLogName));
       }
 
       const aiThreadSummaryRoute = pathname.match(/^\/api\/local\/ai\/threads\/([^/]+)\/summary$/);

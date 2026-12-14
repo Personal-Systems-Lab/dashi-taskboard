@@ -61,6 +61,8 @@ import {
   type BoardDisplaySettings,
 } from "./components/BoardCardDisplayMenu";
 import { DashboardView } from "./components/DashboardView";
+import { AgentSessionsView } from "./components/AgentSessionsView";
+import { AgentProjectsView } from "./components/AgentProjectsView";
 import { ProjectReadmeView } from "./components/ProjectReadmeView";
 import { IssueListView } from "./components/IssueListView";
 import { JiraConnectionDialog } from "./components/JiraConnectionDialog";
@@ -148,7 +150,7 @@ import { createRevisionPoller, createRevisionWebSocketClient, getRevisionPolling
 
 type ConnectionState = "connecting" | "live" | "reconnecting";
 type Theme = "light" | "dark";
-type BoardView = "readme" | "dashboard" | "issues" | "list" | "gantt";
+type BoardView = "readme" | "dashboard" | "issues" | "list" | "gantt" | "agent-projects" | "sessions";
 type DetailSourceScroll =
   | { projectId: string; view: "issues"; status: TaskStatus; scrollTop: number; scrollLeft: number }
   | { projectId: string; view: "list"; scrollTop: number };
@@ -323,7 +325,8 @@ function issueReadStorageKey(mode: string, task: Pick<Task, "id" | "projectId">)
 
 function readProjectBoardView(projectId: string): BoardView {
   const view = taskboardStorage.getItem(`${PROJECT_VIEW_KEY_PREFIX}${projectId}`);
-  return view === "readme" || view === "dashboard" || view === "list" || view === "gantt" || view === "issues"
+  if (view === "sessions") return "agent-projects";
+  return view === "readme" || view === "dashboard" || view === "list" || view === "gantt" || view === "issues" || view === "agent-projects"
     ? view
     : "issues";
 }
@@ -3610,6 +3613,14 @@ export function App() {
             >
               {text("甘特图", "Gantt")}
             </button>
+            <button
+              className={`view-tab${boardView === "sessions" || boardView === "agent-projects" ? " active" : ""}`}
+              type="button"
+              aria-pressed={boardView === "sessions" || boardView === "agent-projects"}
+              onClick={() => selectBoardView("agent-projects")}
+            >
+              {text("Agent 项目", "Agent Projects")}
+            </button>
             {!isAllProjects && (
               <button
                 className={`view-tab${boardView === "readme" ? " active" : ""}`}
@@ -3758,7 +3769,7 @@ export function App() {
             openingThread={openingThreadTaskId === detailTask.id}
             onError={setActionError}
           />
-        ) : boardView !== "readme"
+        ) : boardView !== "readme" && boardView !== "sessions" && boardView !== "agent-projects"
           && hasLoadedTasks
           && tasks.length === 0
           && selectedProject
@@ -3797,6 +3808,16 @@ export function App() {
               </button>
             </div>
           </div>
+        ) : boardView === "agent-projects" ? (
+          <AgentProjectsView
+            text={text}
+            onOpenHistory={() => selectBoardView("sessions")}
+          />
+        ) : boardView === "sessions" ? (
+          <AgentSessionsView
+            text={text}
+            onBackToProjects={() => selectBoardView("agent-projects")}
+          />
         ) : boardView === "readme" && selectedProject ? (
           <ProjectReadmeView
             key={selectedProjectId}
