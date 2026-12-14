@@ -403,14 +403,15 @@ export function createAgyHistoryService(options = {}) {
   function getProfileMeta(profile, root) {
     const dbPath = path.join(root, "conversation_summaries.db");
     const projectsDirectory = path.join(root, "..", "config", "projects");
-    let dbFingerprint = "missing";
+    const dbFingerprint = [dbPath, dbPath + "-wal", dbPath + "-journal"].map((file) => {
+      try {
+        const info = statSync(file);
+        return path.basename(file) + ":" + info.size + ":" + info.mtimeMs;
+      } catch {
+        return path.basename(file) + ":missing";
+      }
+    }).join("|");
     let projectsFingerprint = "";
-    try {
-      const info = statSync(dbPath);
-      dbFingerprint = info.size + ":" + info.mtimeMs;
-    } catch {
-      dbFingerprint = "missing";
-    }
     try {
       projectsFingerprint = readdirSync(projectsDirectory)
         .filter((file) => file.endsWith(".json"))
