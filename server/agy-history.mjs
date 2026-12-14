@@ -170,6 +170,36 @@ function parseWorkspaceUris(value) {
   }
 }
 
+function normalizeWorkspaceUri(value) {
+  const input = cleanText(value, 2_048);
+  if (!input) return "";
+  try {
+    const url = new URL(input);
+    if (url.protocol === "file:") {
+      let pathname = decodeURIComponent(url.pathname);
+      if (/^\/[A-Za-z]:\//.test(pathname)) pathname = pathname.slice(1);
+      return pathname.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+    }
+    return (url.origin + decodeURIComponent(url.pathname)).replace(/\/+$/, "");
+  } catch {
+    const normalized = path.isAbsolute(input) ? path.normalize(input) : input;
+    return normalized.replace(/\\/g, "/").replace(/\/+$/, "");
+  }
+}
+
+function attachProjectMetadata(summary, profile, sessionId, meta) {
+  const conversation = meta.conversations.get(sessionId);
+  summary.profile = profile;
+  summary.id = sessionId;
+  summary.projectId = typeof conversation?.project_id === "string" ? conversation.project_id : "";
+  summary.projectName = summary.projectId
+    ? (meta.projectNames.get(summary.projectId) || summary.projectId)
+    : "";
+  summary.workspaceUris = parseWorkspaceUris(conversation?.workspace_uris);
+  summary.workspacePaths = [...new Set(summary.workspaceUris.map(normalizeWorkspaceUri).filter(Boolean))];
+  return summary;
+}
+
 async function measureSessionAssets(sessionDirectory) {
   const assets = { mediaBytes: 0, mediaCount: 0, taskLogBytes: 0, taskLogCount: 0 };
   const tasksPrefix = path.join(sessionDirectory, ".system_generated", "tasks") + path.sep;
@@ -229,12 +259,16 @@ async function readSessionTranscript(sessionDirectory, options = {}) {
     parseErrors: 0,
     model: "",
     searchText: "",
+    latestUserMessage: "",
+    latestAgentMessage: "",
+    toolNames: [],
     events: [],
     eligibleEventCount: 0,
     lastRecord: null,
     hasRunning: false,
   };
   let fallbackStep = 0;
+  const seenToolNames = new Set();
 
   for (const file of files) {
     const input = createReadStream(file.path, { encoding: "utf8" });
@@ -289,8 +323,12 @@ async function readSessionTranscript(sessionDirectory, options = {}) {
         summary.lastActivityAt = createdAt;
       }
       if (model) summary.model = model;
-      if (type === "USER_INPUT" && !summary.title && content) {
-        summary.title = cleanText(content.split(/\r?\n/)[0], 120);
+      if (type === "USER_INPUT" && content) {
+        if (!summary.title) summary.title = cleanText(content.split(/\r?\n/)[0], 120);
+        summary.latestUserMessage = cleanText(content, 600);
+      }
+      if (type === "PLANNER_RESPONSE" && content) {
+        summary.latestAgentMessage = cleanText(content, 600);
       }
       if ((type === "USER_INPUT" || type === "PLANNER_RESPONSE") && content) {
         summary.preview = cleanText(content, 240);
@@ -302,6 +340,10 @@ async function readSessionTranscript(sessionDirectory, options = {}) {
         summary.searchText += "\n" + errorText.slice(0, MAX_SEARCH_TEXT - summary.searchText.length);
       }
       for (const call of toolCalls) {
+        if (call.name && !seenToolNames.has(call.name)) {
+          seenToolNames.add(call.name);
+          if (summary.toolNames.length < 12) summary.toolNames.push(call.name);
+        }
         if (call.name && summary.searchText.length < MAX_SEARCH_TEXT) {
           summary.searchText += "\n" + call.name.slice(0, MAX_SEARCH_TEXT - summary.searchText.length);
         }
@@ -360,16 +402,32 @@ export function createAgyHistoryService(options = {}) {
 
   function getProfileMeta(profile, root) {
     const dbPath = path.join(root, "conversation_summaries.db");
-    let mtime = 0;
+    const projectsDirectory = path.join(root, "..", "config", "projects");
+    let dbFingerprint = "missing";
+    let projectsFingerprint = "";
     try {
-      mtime = statSync(dbPath).mtimeMs;
+      const info = statSync(dbPath);
+      dbFingerprint = info.size + ":" + info.mtimeMs;
     } catch {
-      mtime = 0;
+      dbFingerprint = "missing";
     }
+    try {
+      projectsFingerprint = readdirSync(projectsDirectory)
+        .filter((file) => file.endsWith(".json"))
+        .sort()
+        .map((file) => {
+          const info = statSync(path.join(projectsDirectory, file));
+          return file + ":" + info.size + ":" + info.mtimeMs;
+        })
+        .join("|");
+    } catch {
+      projectsFingerprint = "";
+    }
+    const fingerprint = dbFingerprint + "::" + projectsFingerprint;
     const cached = metaCache.get(profile);
-    if (cached && cached.mtime === mtime) return cached;
+    if (cached?.fingerprint === fingerprint) return cached;
     const meta = {
-      mtime,
+      fingerprint,
       projectNames: readProjectNames(root),
       conversations: readConversationMetadata(dbPath),
     };
@@ -411,24 +469,17 @@ export function createAgyHistoryService(options = {}) {
     }
     const fingerprint = files.map((file) => file.path + ":" + file.size + ":" + file.mtimeMs).join("|");
     const cacheKey = resolved.directory;
+    const meta = getProfileMeta(profile, resolved.root);
     if (!detailOptions.includeEvents) {
       const cached = summaryCache.get(cacheKey);
-      if (cached?.fingerprint === fingerprint) return { ...cached.summary };
+      if (cached?.fingerprint === fingerprint) {
+        return attachProjectMetadata({ ...cached.summary }, profile, sessionId, meta);
+      }
     }
     const summary = await readSessionTranscript(resolved.directory, detailOptions);
     if (!summary) return null;
-    summary.profile = profile;
-    summary.id = sessionId;
     Object.assign(summary, await measureSessionAssets(resolved.directory));
-    const meta = getProfileMeta(profile, resolved.root);
-    const conversation = meta.conversations.get(sessionId);
-    if (conversation) {
-      summary.projectId = typeof conversation.project_id === "string" ? conversation.project_id : "";
-      summary.projectName = summary.projectId
-        ? (meta.projectNames.get(summary.projectId) || summary.projectId)
-        : "";
-      summary.workspaceUris = parseWorkspaceUris(conversation.workspace_uris);
-    }
+    attachProjectMetadata(summary, profile, sessionId, meta);
     summaryCache.set(cacheKey, {
       fingerprint,
       summary: { ...summary, events: [], hasMore: false, nextBeforeStep: null },
@@ -484,6 +535,112 @@ export function createAgyHistoryService(options = {}) {
     }
     results.sort((left, right) => Date.parse(right.updatedAt || "") - Date.parse(left.updatedAt || ""));
     return results;
+  }
+
+  async function listProjects(filters = {}) {
+    const sessions = await listSessions({ profile: filters.profile });
+    const groups = new Map();
+
+    for (const session of sessions) {
+      const workspacePaths = Array.isArray(session.workspacePaths) ? session.workspacePaths : [];
+      const workspaceKey = [...workspacePaths].sort().join("\u0000");
+      const identity = workspaceKey
+        ? "workspace:" + workspaceKey
+        : session.projectId
+          ? "project:" + session.projectId
+          : "unassigned:" + session.profile;
+      let group = groups.get(identity);
+      if (!group) {
+        group = {
+          id: identity,
+          name: "",
+          isUnassigned: !session.projectId && workspacePaths.length === 0,
+          projectIds: new Set(),
+          profiles: new Set(),
+          workspaceUris: new Set(),
+          workspacePaths: new Set(),
+          sessions: [],
+        };
+        groups.set(identity, group);
+      }
+      if (session.projectId) group.projectIds.add(session.projectId);
+      if (session.projectName && !group.name) group.name = session.projectName;
+      group.profiles.add(session.profile);
+      for (const uri of session.workspaceUris || []) group.workspaceUris.add(uri);
+      for (const workspacePath of workspacePaths) group.workspacePaths.add(workspacePath);
+      group.sessions.push(session);
+    }
+
+    const projects = [...groups.values()].map((group) => {
+      const recentSessions = [...group.sessions].sort(
+        (left, right) => Date.parse(right.updatedAt || "") - Date.parse(left.updatedAt || ""),
+      );
+      const latest = recentSessions[0];
+      const workspacePaths = [...group.workspacePaths].sort();
+      const fallbackName = workspacePaths.length
+        ? path.basename(workspacePaths[0].replace(/\/+$/, ""))
+        : "";
+      const toolNames = [...new Set(recentSessions.flatMap((session) => session.toolNames || []))].slice(0, 12);
+      const failedSessionCount = recentSessions.filter((session) => session.status === "Failed").length;
+      const interruptedSessionCount = recentSessions.filter((session) => session.status === "Interrupted").length;
+      const activeSessionCount = recentSessions.filter((session) => session.status === "Active").length;
+      return {
+        id: group.id,
+        name: group.name || fallbackName || [...group.projectIds][0] || "",
+        isUnassigned: group.isUnassigned,
+        projectIds: [...group.projectIds].sort(),
+        profiles: [...group.profiles].sort(),
+        workspaceUris: [...group.workspaceUris].sort(),
+        workspacePaths,
+        sessionCount: recentSessions.length,
+        activeSessionCount,
+        completedSessionCount: recentSessions.filter((session) => session.status === "Completed").length,
+        failedSessionCount,
+        interruptedSessionCount,
+        attentionSessionCount: failedSessionCount + interruptedSessionCount,
+        lastActivityAt: latest?.lastActivityAt || latest?.updatedAt || null,
+        currentFocus: latest?.latestUserMessage || latest?.title || latest?.preview || "",
+        latestProgress: latest?.latestAgentMessage || latest?.preview || "",
+        toolNames,
+        recentSessions: recentSessions.slice(0, 6).map((session) => ({
+          id: session.id,
+          profile: session.profile,
+          title: session.title,
+          preview: session.preview,
+          latestUserMessage: session.latestUserMessage || "",
+          latestAgentMessage: session.latestAgentMessage || "",
+          status: session.status,
+          createdAt: session.createdAt,
+          updatedAt: session.updatedAt,
+          recordCount: session.recordCount,
+          toolCallCount: session.toolCallCount,
+          transcriptBytes: session.transcriptBytes,
+          toolNames: session.toolNames || [],
+        })),
+      };
+    }).sort((left, right) => {
+      if (left.activeSessionCount !== right.activeSessionCount) {
+        return right.activeSessionCount - left.activeSessionCount;
+      }
+      return Date.parse(right.lastActivityAt || "") - Date.parse(left.lastActivityAt || "");
+    });
+
+    const configuredProfiles = filters.profile
+      ? [filters.profile].filter((profile) => roots.has(profile))
+      : PROFILE_NAMES.filter((profile) => roots.has(profile));
+    return {
+      configured: roots.size > 0,
+      configError: parsed.error,
+      profiles: configuredProfiles,
+      projectCount: projects.filter((project) => !project.isUnassigned).length,
+      activeProjectCount: projects.filter((project) => !project.isUnassigned && project.activeSessionCount > 0).length,
+      activeSessionCount: projects.reduce((total, project) => total + project.activeSessionCount, 0),
+      attentionSessionCount: projects.reduce((total, project) => total + project.attentionSessionCount, 0),
+      unassignedSessionCount: projects.filter((project) => project.isUnassigned)
+        .reduce((total, project) => total + project.sessionCount, 0),
+      sessionCount: sessions.length,
+      projects,
+    };
   }
 
   async function getSession(profile, sessionId, detailOptions = {}) {
@@ -691,6 +848,7 @@ export function createAgyHistoryService(options = {}) {
   return {
     getOverview,
     listSessions,
+    listProjects,
     getSession,
     listTrash,
     trashSession,
