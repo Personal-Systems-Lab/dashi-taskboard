@@ -21,6 +21,7 @@
   align-items: center;
 }
 .agy-history-header { justify-content: space-between; gap: 16px; }
+.agy-history-header-actions { display: flex; flex: 0 0 auto; gap: 8px; }
 .agy-history-header h2,
 .agy-detail-header h3 {
   margin: 0;
