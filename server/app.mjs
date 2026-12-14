@@ -2190,6 +2190,18 @@ export function createTaskboardServer(options = {}) {
         return sendJson(response, 200, await agyHistory.getOverview());
       }
 
+      if (pathname === "/api/local/agy-history/projects") {
+        if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+        for (const key of url.searchParams.keys()) {
+          if (key !== "profile") {
+            throw new ApiError(400, "UNKNOWN_QUERY_PARAMETER", "Unsupported AGY project filter.");
+          }
+        }
+        return sendJson(response, 200, await agyHistory.listProjects({
+          profile: url.searchParams.get("profile") || undefined,
+        }));
+      }
+
       if (pathname === "/api/local/agy-history/sessions") {
         if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
         for (const key of url.searchParams.keys()) {
