@@ -119,7 +119,13 @@ function EventItem({ event, text }: { event: AgyHistoryEvent; text: Text }) {
   );
 }
 
-export function AgentSessionsView({ text }: { text: Text }) {
+export function AgentSessionsView({
+  text,
+  onBackToProjects,
+}: {
+  text: Text;
+  onBackToProjects: () => void;
+}) {
   const [overview, setOverview] = useState<AgyHistoryOverview | null>(null);
   const [sessions, setSessions] = useState<AgyHistorySession[]>([]);
   const [trash, setTrash] = useState<AgyHistoryTrashItem[]>([]);
@@ -168,14 +174,24 @@ export function AgentSessionsView({ text }: { text: Text }) {
   }, [query, trash]);
 
   const groupedSessions = useMemo(() => {
-    const groups = new Map<string, AgyHistorySession[]>();
+    const groups = new Map<string, { label: string; items: AgyHistorySession[] }>();
     for (const session of sessions) {
-      const key = session.projectName || text("未归属项目", "No project");
-      const bucket = groups.get(key);
-      if (bucket) bucket.push(session);
-      else groups.set(key, [session]);
+      const workspacePaths = session.workspacePaths || [];
+      const identity = workspacePaths.length
+        ? "workspace:" + [...workspacePaths].sort().join("|")
+        : session.projectId
+          ? "project:" + session.projectId
+          : "unassigned:" + session.profile;
+      const label = session.projectName
+        || workspacePaths[0]?.split(/[\\/]/).filter(Boolean).pop()
+        || text("未归属项目", "No project");
+      const bucket = groups.get(identity);
+      if (bucket) bucket.items.push(session);
+      else groups.set(identity, { label, items: [session] });
     }
-    return Array.from(groups.entries()).sort((left, right) => right[1].length - left[1].length);
+    return [...groups.entries()]
+      .map(([key, group]) => ({ key, ...group }))
+      .sort((left, right) => right.items.length - left.items.length);
   }, [sessions, text]);
 
   const selectedSession = detail?.session
@@ -331,9 +347,14 @@ export function AgentSessionsView({ text }: { text: Text }) {
           <h2>{text("Agent 历史会话", "Agent Session History")}</h2>
           <p>{text("统一查看 AGY 多 Profile 会话、执行状态与工具调用。", "Browse AGY sessions, execution states, and tool calls across profiles.")}</p>
         </div>
-        <button className="agy-button" type="button" onClick={() => void refresh()} disabled={loading || busy}>
-          {text("刷新", "Refresh")}
-        </button>
+        <div className="agy-history-header-actions">
+          <button className="agy-button" type="button" onClick={onBackToProjects}>
+            {text("项目总览", "Project overview")}
+          </button>
+          <button className="agy-button" type="button" onClick={() => void refresh()} disabled={loading || busy}>
+            {text("刷新", "Refresh")}
+          </button>
+        </div>
       </div>
 
       <div className="agy-history-stats">
@@ -394,13 +415,13 @@ export function AgentSessionsView({ text }: { text: Text }) {
       ) : (
         <div className="agy-history-workspace">
           <div className="agy-history-list">
-            {viewTab === "sessions" ? groupedSessions.map(([project, items]) => (
-              <div className="agy-project-group" key={project}>
+            {viewTab === "sessions" ? groupedSessions.map((group) => (
+              <div className="agy-project-group" key={group.key}>
                 <div className="agy-project-header">
-                  <span className="agy-project-name">{project}</span>
-                  <span className="agy-project-count">{items.length}</span>
+                  <span className="agy-project-name">{group.label}</span>
+                  <span className="agy-project-count">{group.items.length}</span>
                 </div>
-                {items.map((session) => {
+                {group.items.map((session) => {
                   const key = sessionKey(session.profile, session.id);
                   return (
                     <div className={"agy-session-row" + (selectedKey === key ? " selected" : "")} key={key}>
