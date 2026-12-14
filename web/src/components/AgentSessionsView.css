@@ -232,6 +232,29 @@
   font-size: 12px;
   text-align: center;
 }
+.agy-project-group {
+  margin-bottom: 14px;
+}
+.agy-project-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.12);
+  font-size: 12px;
+  font-weight: 600;
+}
+.agy-project-count {
+  padding: 0 8px;
+  border-radius: 10px;
+  background: rgba(127, 127, 127, 0.18);
+  font-size: 11px;
+  font-weight: 500;
+}
+
 .agy-task-logs {
   margin: 12px 0;
   border-top: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));

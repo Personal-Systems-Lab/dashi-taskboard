@@ -1,7 +1,8 @@
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 
 import { ApiError } from "../shared/api-fields.mjs";
 
@@ -110,6 +111,63 @@ async function readTranscriptFiles(sessionDirectory) {
   }
   files.sort((left, right) => left.chunk - right.chunk);
   return files;
+}
+
+function readProjectNames(root) {
+  const names = new Map();
+  const directory = path.join(root, "..", "config", "projects");
+  let files;
+  try {
+    files = readdirSync(directory);
+  } catch {
+    return names;
+  }
+  for (const file of files) {
+    if (!file.endsWith(".json")) continue;
+    try {
+      const data = JSON.parse(readFileSync(path.join(directory, file), "utf8"));
+      if (typeof data?.id === "string" && typeof data?.name === "string") {
+        names.set(data.id, data.name);
+      }
+    } catch {
+      continue;
+    }
+  }
+  return names;
+}
+
+function readConversationMetadata(dbPath) {
+  const map = new Map();
+  if (!existsSync(dbPath)) return map;
+  let db;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const statement = db.prepare(
+      "select conversation_id, project_id, title, workspace_uris, status from conversation_summaries",
+    );
+    for (const row of statement.all()) {
+      if (typeof row.conversation_id === "string") map.set(row.conversation_id, row);
+    }
+  } catch {
+    return map;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+  return map;
+}
+
+function parseWorkspaceUris(value) {
+  if (typeof value !== "string" || !value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 async function measureSessionAssets(sessionDirectory) {
@@ -298,6 +356,26 @@ export function createAgyHistoryService(options = {}) {
   const parsed = parseProfileRoots(options.profileRoots ?? process.env.DASHI_AGY_PROFILE_ROOTS);
   const roots = parsed.roots;
   const summaryCache = new Map();
+  const metaCache = new Map();
+
+  function getProfileMeta(profile, root) {
+    const dbPath = path.join(root, "conversation_summaries.db");
+    let mtime = 0;
+    try {
+      mtime = statSync(dbPath).mtimeMs;
+    } catch {
+      mtime = 0;
+    }
+    const cached = metaCache.get(profile);
+    if (cached && cached.mtime === mtime) return cached;
+    const meta = {
+      mtime,
+      projectNames: readProjectNames(root),
+      conversations: readConversationMetadata(dbPath),
+    };
+    metaCache.set(profile, meta);
+    return meta;
+  }
 
   function requireProfile(profile) {
     if (!PROFILE_NAMES.includes(profile)) {
@@ -342,6 +420,15 @@ export function createAgyHistoryService(options = {}) {
     summary.profile = profile;
     summary.id = sessionId;
     Object.assign(summary, await measureSessionAssets(resolved.directory));
+    const meta = getProfileMeta(profile, resolved.root);
+    const conversation = meta.conversations.get(sessionId);
+    if (conversation) {
+      summary.projectId = typeof conversation.project_id === "string" ? conversation.project_id : "";
+      summary.projectName = summary.projectId
+        ? (meta.projectNames.get(summary.projectId) || summary.projectId)
+        : "";
+      summary.workspaceUris = parseWorkspaceUris(conversation.workspace_uris);
+    }
     summaryCache.set(cacheKey, {
       fingerprint,
       summary: { ...summary, events: [], hasMore: false, nextBeforeStep: null },

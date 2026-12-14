@@ -345,6 +345,9 @@ export interface AgyHistorySession {
   mediaCount: number;
   taskLogBytes: number;
   taskLogCount: number;
+  projectId: string;
+  projectName: string;
+  workspaceUris: string[];
   parseErrors: number;
   model: string;
 }

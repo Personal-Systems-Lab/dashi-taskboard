@@ -167,6 +167,17 @@ export function AgentSessionsView({ text }: { text: Text }) {
     return trash.filter((item) => !needle || item.title.toLocaleLowerCase().includes(needle));
   }, [query, trash]);
 
+  const groupedSessions = useMemo(() => {
+    const groups = new Map<string, AgyHistorySession[]>();
+    for (const session of sessions) {
+      const key = session.projectName || text("未归属项目", "No project");
+      const bucket = groups.get(key);
+      if (bucket) bucket.push(session);
+      else groups.set(key, [session]);
+    }
+    return Array.from(groups.entries()).sort((left, right) => right[1].length - left[1].length);
+  }, [sessions, text]);
+
   const selectedSession = detail?.session
     ?? sessions.find((session) => sessionKey(session.profile, session.id) === selectedKey)
     ?? null;
@@ -383,31 +394,39 @@ export function AgentSessionsView({ text }: { text: Text }) {
       ) : (
         <div className="agy-history-workspace">
           <div className="agy-history-list">
-            {viewTab === "sessions" ? sessions.map((session) => {
-              const key = sessionKey(session.profile, session.id);
-              return (
-                <div className={"agy-session-row" + (selectedKey === key ? " selected" : "")} key={key}>
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.includes(key)}
-                    onChange={() => toggleSelected(key)}
-                    aria-label={text("选择会话", "Select session")}
-                  />
-                  <button className="agy-session-open" type="button" onClick={() => void openSession(session)}>
-                    <span className="agy-session-title">{session.title}</span>
-                    <span className="agy-session-preview">{session.preview || text("没有可显示的正文摘要", "No message preview")}</span>
-                    <span className="agy-session-meta">
-                      <span>{session.profile}</span>
-                      <span className={"agy-status " + statusClass(session.status)}>{statusLabel(session.status, text)}</span>
-                      <span>{formatDate(session.updatedAt, navigator.language)}</span>
-                      <span>{session.recordCount.toLocaleString()} {text("条记录", "records")}</span>
-                      <span>{formatBytes(session.transcriptBytes)}</span>
-                    </span>
-                  </button>
-                  <button className="agy-row-delete" type="button" onClick={() => void moveOneToTrash(session)} disabled={busy} title={text("移入回收站", "Move to Trash")}>×</button>
+            {viewTab === "sessions" ? groupedSessions.map(([project, items]) => (
+              <div className="agy-project-group" key={project}>
+                <div className="agy-project-header">
+                  <span className="agy-project-name">{project}</span>
+                  <span className="agy-project-count">{items.length}</span>
                 </div>
-              );
-            }) : visibleTrash.map((item) => (
+                {items.map((session) => {
+                  const key = sessionKey(session.profile, session.id);
+                  return (
+                    <div className={"agy-session-row" + (selectedKey === key ? " selected" : "")} key={key}>
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(key)}
+                        onChange={() => toggleSelected(key)}
+                        aria-label={text("选择会话", "Select session")}
+                      />
+                      <button className="agy-session-open" type="button" onClick={() => void openSession(session)}>
+                        <span className="agy-session-title">{session.title}</span>
+                        <span className="agy-session-preview">{session.preview || text("没有可显示的正文摘要", "No message preview")}</span>
+                        <span className="agy-session-meta">
+                          <span>{session.profile}</span>
+                          <span className={"agy-status " + statusClass(session.status)}>{statusLabel(session.status, text)}</span>
+                          <span>{formatDate(session.updatedAt, navigator.language)}</span>
+                          <span>{session.recordCount.toLocaleString()} {text("条记录", "records")}</span>
+                          <span>{formatBytes(session.transcriptBytes)}</span>
+                        </span>
+                      </button>
+                      <button className="agy-row-delete" type="button" onClick={() => void moveOneToTrash(session)} disabled={busy} title={text("移入回收站", "Move to Trash")}>×</button>
+                    </div>
+                  );
+                })}
+              </div>
+            )) : visibleTrash.map((item) => (
               <div className="agy-session-row trash" key={sessionKey(item.profile, item.id)}>
                 <div className="agy-session-open static">
                   <span className="agy-session-title">{item.title}</span>
