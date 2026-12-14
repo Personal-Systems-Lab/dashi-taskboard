@@ -348,8 +348,62 @@ export interface AgyHistorySession {
   projectId: string;
   projectName: string;
   workspaceUris: string[];
+  workspacePaths: string[];
+  latestUserMessage: string;
+  latestAgentMessage: string;
+  toolNames: string[];
   parseErrors: number;
   model: string;
+}
+
+export interface AgyAgentProjectSession {
+  id: string;
+  profile: string;
+  title: string;
+  preview: string;
+  latestUserMessage: string;
+  latestAgentMessage: string;
+  status: AgyHistoryStatus;
+  createdAt: string | null;
+  updatedAt: string | null;
+  recordCount: number;
+  toolCallCount: number;
+  transcriptBytes: number;
+  toolNames: string[];
+}
+
+export interface AgyAgentProject {
+  id: string;
+  name: string;
+  isUnassigned: boolean;
+  projectIds: string[];
+  profiles: string[];
+  workspaceUris: string[];
+  workspacePaths: string[];
+  sessionCount: number;
+  activeSessionCount: number;
+  completedSessionCount: number;
+  failedSessionCount: number;
+  interruptedSessionCount: number;
+  attentionSessionCount: number;
+  lastActivityAt: string | null;
+  currentFocus: string;
+  latestProgress: string;
+  toolNames: string[];
+  recentSessions: AgyAgentProjectSession[];
+}
+
+export interface AgyAgentProjectsOverview {
+  configured: boolean;
+  configError: string | null;
+  profiles: string[];
+  projectCount: number;
+  activeProjectCount: number;
+  activeSessionCount: number;
+  attentionSessionCount: number;
+  unassignedSessionCount: number;
+  sessionCount: number;
+  projects: AgyAgentProject[];
 }
 
 export interface AgyTaskLogItem {
@@ -401,6 +455,18 @@ export interface AgyHistoryTrashItem {
   status: AgyHistoryStatus;
   recordCount: number;
   transcriptBytes: number;
+}
+
+export async function listAgyAgentProjects(
+  profile?: string,
+  signal?: AbortSignal,
+): Promise<AgyAgentProjectsOverview> {
+  const query = new URLSearchParams();
+  if (profile) query.set("profile", profile);
+  return request<AgyAgentProjectsOverview>(
+    "/api/local/agy-history/projects" + (query.size ? "?" + query.toString() : ""),
+    { signal },
+  );
 }
 
 export async function getAgyHistoryOverview(signal?: AbortSignal): Promise<AgyHistoryOverview> {
