@@ -2269,6 +2269,25 @@ export function createTaskboardServer(options = {}) {
         return sendJson(response, 200, await agyHistory.getSession(profile, sessionId, { beforeStep }));
       }
 
+      const agyTaskLogsRoute = pathname.match(/^\/api\/local\/agy-history\/sessions\/([^/]+)\/([^/]+)\/tasks$/);
+      if (agyTaskLogsRoute) {
+        if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+        assertNoQuery(url.searchParams, "GET /api/local/agy-history/sessions/:profile/:id/tasks");
+        const profile = decodeRouteSegment(agyTaskLogsRoute[1], "Profile");
+        const sessionId = decodeRouteSegment(agyTaskLogsRoute[2], "Session id");
+        return sendJson(response, 200, await agyHistory.listTaskLogs(profile, sessionId));
+      }
+
+      const agyTaskLogRoute = pathname.match(/^\/api\/local\/agy-history\/sessions\/([^/]+)\/([^/]+)\/tasks\/([^/]+)$/);
+      if (agyTaskLogRoute) {
+        if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+        assertNoQuery(url.searchParams, "GET /api/local/agy-history/sessions/:profile/:id/tasks/:name");
+        const profile = decodeRouteSegment(agyTaskLogRoute[1], "Profile");
+        const sessionId = decodeRouteSegment(agyTaskLogRoute[2], "Session id");
+        const taskLogName = decodeRouteSegment(agyTaskLogRoute[3], "Task log name");
+        return sendJson(response, 200, await agyHistory.readTaskLog(profile, sessionId, taskLogName));
+      }
+
       const aiThreadSummaryRoute = pathname.match(/^\/api\/local\/ai\/threads\/([^/]+)\/summary$/);
       if (aiThreadSummaryRoute) {
         if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);

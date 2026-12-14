@@ -5,7 +5,9 @@ import {
   getAgyHistorySession,
   listAgyHistorySessions,
   listAgyHistoryTrash,
+  listAgyTaskLogs,
   purgeAgyHistorySession,
+  readAgyTaskLog,
   restoreAgyHistorySession,
   trashAgyHistorySession,
   type AgyHistoryEvent,
@@ -14,6 +16,8 @@ import {
   type AgyHistorySessionDetail,
   type AgyHistoryStatus,
   type AgyHistoryTrashItem,
+  type AgyTaskLogContent,
+  type AgyTaskLogItem,
 } from "../api";
 import "./AgentSessionsView.css";
 
@@ -124,6 +128,9 @@ export function AgentSessionsView({ text }: { text: Text }) {
   const [statusFilter, setStatusFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [detail, setDetail] = useState<AgyHistorySessionDetail | null>(null);
+  const [taskLogs, setTaskLogs] = useState<AgyTaskLogItem[]>([]);
+  const [taskLogContent, setTaskLogContent] = useState<AgyTaskLogContent | null>(null);
+  const [taskLogLoading, setTaskLogLoading] = useState(false);
   const [selectedKey, setSelectedKey] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -167,12 +174,39 @@ export function AgentSessionsView({ text }: { text: Text }) {
   async function openSession(session: AgyHistorySession) {
     setSelectedKey(sessionKey(session.profile, session.id));
     setDetail(null);
+    setTaskLogs([]);
+    setTaskLogContent(null);
     setError("");
     try {
       const result = await getAgyHistorySession(session.profile, session.id);
       setDetail(result);
+      if (session.taskLogCount > 0) {
+        void loadTaskLogs(session.profile, session.id);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : text("读取会话详情失败", "Could not load session details."));
+    }
+  }
+
+  async function loadTaskLogs(profile: string, sessionId: string) {
+    try {
+      setTaskLogs(await listAgyTaskLogs(profile, sessionId));
+    } catch {
+      setTaskLogs([]);
+    }
+  }
+
+  async function openTaskLog(item: AgyTaskLogItem) {
+    const session = selectedSession;
+    if (!session) return;
+    setTaskLogLoading(true);
+    setError("");
+    try {
+      setTaskLogContent(await readAgyTaskLog(session.profile, session.id, item.name));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : text("读取任务日志失败", "Could not load the task log."));
+    } finally {
+      setTaskLogLoading(false);
     }
   }
 
@@ -254,13 +288,18 @@ export function AgentSessionsView({ text }: { text: Text }) {
   }
 
   async function purge(item: AgyHistoryTrashItem) {
-    if (!window.confirm(text(
-      "永久删除“" + item.title + "”？此操作不可恢复。",
-      "Permanently delete “" + item.title + "”? This cannot be undone.",
-    ))) return;
+    const input = window.prompt(text(
+      "此操作不可恢复。请输入会话 ID 确认永久删除“" + item.title + "”：\n" + item.id,
+      "This cannot be undone. Type the session ID to permanently delete “" + item.title + "”:\n" + item.id,
+    ), "");
+    if (input === null) return;
+    if (input.trim() !== item.id) {
+      setError(text("会话 ID 不匹配，已取消永久删除。", "Session ID does not match. Permanent deletion cancelled."));
+      return;
+    }
     setBusy(true);
     try {
-      await purgeAgyHistorySession(item.profile, item.id);
+      await purgeAgyHistorySession(item.profile, item.id, input.trim());
       await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : text("永久删除失败", "Could not permanently delete the session."));
@@ -406,8 +445,38 @@ export function AgentSessionsView({ text }: { text: Text }) {
                 <span className={"agy-status " + statusClass(selectedSession.status)}>{statusLabel(selectedSession.status, text)}</span>
                 <span>{selectedSession.recordCount.toLocaleString()} {text("条记录", "records")}</span>
                 <span>{selectedSession.toolCallCount.toLocaleString()} {text("次工具调用", "tool calls")}</span>
-                <span>{formatBytes(selectedSession.transcriptBytes)}</span>
+                <span>{text("转录", "Transcript")} {formatBytes(selectedSession.transcriptBytes)}</span>
+                {selectedSession.mediaCount > 0 && (
+                  <span>{text("媒体", "Media")} {selectedSession.mediaCount} · {formatBytes(selectedSession.mediaBytes)}</span>
+                )}
+                {selectedSession.taskLogCount > 0 && (
+                  <span>{text("任务日志", "Task logs")} {selectedSession.taskLogCount} · {formatBytes(selectedSession.taskLogBytes)}</span>
+                )}
               </div>
+              {taskLogs.length > 0 && (
+                <div className="agy-task-logs">
+                  <h4>{text("任务日志", "Task logs")}</h4>
+                  <div className="agy-task-log-list">
+                    {taskLogs.map((item) => (
+                      <button
+                        key={item.name}
+                        className="agy-task-log-item"
+                        type="button"
+                        onClick={() => void openTaskLog(item)}
+                        disabled={taskLogLoading}
+                      >
+                        {item.name} · {formatBytes(item.size)}
+                      </button>
+                    ))}
+                  </div>
+                  {taskLogContent && (
+                    <pre className="agy-task-log-content">
+                      {taskLogContent.truncated ? text("（已截断，仅显示前 512 KB）\n", "(truncated, first 512 KB only)\n") : ""}
+                      {taskLogContent.content}
+                    </pre>
+                  )}
+                </div>
+              )}
               {!detail ? (
                 <div className="agy-history-empty">{text("正在读取会话详情…", "Loading session details…")}</div>
               ) : (

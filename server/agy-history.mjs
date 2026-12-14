@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
@@ -11,6 +11,11 @@ const TRASH_DIRECTORY = ".dashi-trash";
 const MAX_SEARCH_TEXT = 200_000;
 const DETAIL_EVENT_LIMIT = 200;
 const ACTIVE_WINDOW_MS = 10 * 60 * 1000;
+const TASK_LOG_READ_LIMIT = 512 * 1024;
+const MEDIA_EXTENSIONS = new Set([
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
+  ".mp4", ".mov", ".webm", ".mkv", ".avi",
+]);
 
 function parseProfileRoots(value) {
   if (!value) return { roots: new Map(), error: null };
@@ -107,6 +112,43 @@ async function readTranscriptFiles(sessionDirectory) {
   return files;
 }
 
+async function measureSessionAssets(sessionDirectory) {
+  const assets = { mediaBytes: 0, mediaCount: 0, taskLogBytes: 0, taskLogCount: 0 };
+  const tasksPrefix = path.join(sessionDirectory, ".system_generated", "tasks") + path.sep;
+  async function walk(directory, depth) {
+    if (depth > 3) return;
+    let entries;
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full, depth + 1);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      let info;
+      try {
+        info = await lstat(full);
+      } catch {
+        continue;
+      }
+      if (full.startsWith(tasksPrefix) && entry.name.endsWith(".log")) {
+        assets.taskLogBytes += info.size;
+        assets.taskLogCount += 1;
+      } else if (MEDIA_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        assets.mediaBytes += info.size;
+        assets.mediaCount += 1;
+      }
+    }
+  }
+  await walk(sessionDirectory, 0);
+  return assets;
+}
+
 async function readSessionTranscript(sessionDirectory, options = {}) {
   const files = await readTranscriptFiles(sessionDirectory);
   if (files.length === 0) return null;
@@ -182,7 +224,7 @@ async function readSessionTranscript(sessionDirectory, options = {}) {
       if (typeof record.cache_read_tokens === "number" && Number.isFinite(record.cache_read_tokens)) {
         summary.cacheReadTokens += record.cache_read_tokens;
       }
-      if (status === "RUNNING") summary.hasRunning = true;
+      summary.hasRunning = status === "RUNNING";
       if (createdAt) {
         if (!summary.createdAt) summary.createdAt = createdAt;
         summary.updatedAt = createdAt;
@@ -299,6 +341,7 @@ export function createAgyHistoryService(options = {}) {
     if (!summary) return null;
     summary.profile = profile;
     summary.id = sessionId;
+    Object.assign(summary, await measureSessionAssets(resolved.directory));
     summaryCache.set(cacheKey, {
       fingerprint,
       summary: { ...summary, events: [], hasMore: false, nextBeforeStep: null },
@@ -507,6 +550,57 @@ export function createAgyHistoryService(options = {}) {
     };
   }
 
+  async function listTaskLogs(profile, sessionId) {
+    const resolved = sessionDirectory(profile, sessionId);
+    const directory = path.join(resolved.directory, ".system_generated", "tasks");
+    let entries;
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if (error.code === "ENOENT") return { items: [] };
+      throw error;
+    }
+    const items = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith(".log")) continue;
+      try {
+        const info = await lstat(path.join(directory, entry.name));
+        items.push({ name: entry.name, size: info.size, mtime: info.mtimeMs });
+      } catch {
+        continue;
+      }
+    }
+    items.sort((left, right) => left.name.localeCompare(right.name));
+    return { items };
+  }
+
+  async function readTaskLog(profile, sessionId, name) {
+    if (!/^task-[A-Za-z0-9._-]+\.log$/.test(name)) {
+      throw new ApiError(400, "INVALID_TASK_LOG", "Invalid task log name.");
+    }
+    const resolved = sessionDirectory(profile, sessionId);
+    const file = path.join(resolved.directory, ".system_generated", "tasks", name);
+    let info;
+    try {
+      info = await lstat(file);
+    } catch {
+      throw new ApiError(404, "TASK_LOG_NOT_FOUND", "Task log not found.");
+    }
+    if (!info.isFile()) throw new ApiError(404, "TASK_LOG_NOT_FOUND", "Task log not found.");
+    if (info.size > TASK_LOG_READ_LIMIT) {
+      const handle = await open(file, "r");
+      try {
+        const buffer = Buffer.alloc(TASK_LOG_READ_LIMIT);
+        const { bytesRead } = await handle.read(buffer, 0, TASK_LOG_READ_LIMIT, 0);
+        return { name, size: info.size, truncated: true, content: buffer.subarray(0, bytesRead).toString("utf8") };
+      } finally {
+        await handle.close();
+      }
+    }
+    const content = await readFile(file, "utf8");
+    return { name, size: info.size, truncated: false, content };
+  }
+
   return {
     getOverview,
     listSessions,
@@ -515,5 +609,7 @@ export function createAgyHistoryService(options = {}) {
     trashSession,
     restoreSession,
     purgeSession,
+    listTaskLogs,
+    readTaskLog,
   };
 }

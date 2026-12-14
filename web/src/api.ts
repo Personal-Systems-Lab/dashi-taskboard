@@ -341,8 +341,25 @@ export interface AgyHistorySession {
   outputTokens: number;
   cacheReadTokens: number;
   transcriptBytes: number;
+  mediaBytes: number;
+  mediaCount: number;
+  taskLogBytes: number;
+  taskLogCount: number;
   parseErrors: number;
   model: string;
+}
+
+export interface AgyTaskLogItem {
+  name: string;
+  size: number;
+  mtime: number;
+}
+
+export interface AgyTaskLogContent {
+  name: string;
+  size: number;
+  truncated: boolean;
+  content: string;
 }
 
 export interface AgyHistoryToolCall {
@@ -441,10 +458,23 @@ export async function restoreAgyHistorySession(profile: string, sessionId: strin
   );
 }
 
-export async function purgeAgyHistorySession(profile: string, sessionId: string): Promise<void> {
+export async function purgeAgyHistorySession(profile: string, sessionId: string, confirmSessionId: string): Promise<void> {
   await request(
     "/api/local/agy-history/trash/" + encodeURIComponent(profile) + "/" + encodeURIComponent(sessionId),
-    { method: "DELETE", body: JSON.stringify({ confirmSessionId: sessionId }) },
+    { method: "DELETE", body: JSON.stringify({ confirmSessionId }) },
+  );
+}
+
+export async function listAgyTaskLogs(profile: string, sessionId: string): Promise<AgyTaskLogItem[]> {
+  const data = await request<{ items: AgyTaskLogItem[] }>(
+    "/api/local/agy-history/sessions/" + encodeURIComponent(profile) + "/" + encodeURIComponent(sessionId) + "/tasks",
+  );
+  return data.items;
+}
+
+export async function readAgyTaskLog(profile: string, sessionId: string, name: string): Promise<AgyTaskLogContent> {
+  return request<AgyTaskLogContent>(
+    "/api/local/agy-history/sessions/" + encodeURIComponent(profile) + "/" + encodeURIComponent(sessionId) + "/tasks/" + encodeURIComponent(name),
   );
 }
 
