@@ -320,8 +320,13 @@ export function createAgyHistoryService(options = {}) {
     const sessions = [];
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name === TRASH_DIRECTORY || !safeSessionId(entry.name)) continue;
-      const summary = await readSummary(profile, entry.name);
-      if (summary) sessions.push(publicSession(summary));
+      try {
+        const summary = await readSummary(profile, entry.name);
+        if (summary) sessions.push(publicSession(summary));
+      } catch (error) {
+        if (error?.code === "TRANSCRIPT_NOT_FOUND" || error?.code === "SESSION_NOT_FOUND") continue;
+        throw error;
+      }
     }
     return sessions;
   }
