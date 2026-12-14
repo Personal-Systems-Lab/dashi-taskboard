@@ -306,6 +306,148 @@ export async function listAiChatThreads(signal?: AbortSignal): Promise<AiChatThr
   return data.threads;
 }
 
+
+export type AgyHistoryStatus = "Active" | "Completed" | "Failed" | "Interrupted" | "Stale / Unknown" | "Unknown";
+
+export interface AgyHistoryProfile {
+  id: string;
+  configured: boolean;
+  available: boolean;
+  sessionCount: number;
+  trashCount: number;
+  transcriptBytes: number;
+  trashTranscriptBytes: number;
+}
+
+export interface AgyHistoryOverview {
+  configured: boolean;
+  configError: string | null;
+  profiles: AgyHistoryProfile[];
+  trashDirectory: string;
+}
+
+export interface AgyHistorySession {
+  id: string;
+  profile: string;
+  title: string;
+  preview: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+  lastActivityAt: string | null;
+  status: AgyHistoryStatus;
+  recordCount: number;
+  toolCallCount: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  transcriptBytes: number;
+  parseErrors: number;
+  model: string;
+}
+
+export interface AgyHistoryToolCall {
+  name: string;
+  summary: string;
+}
+
+export interface AgyHistoryEvent {
+  type: string;
+  source: string;
+  status: string;
+  stepIndex: number;
+  createdAt: string | null;
+  content: string;
+  error: string;
+  exitCode: number | null;
+  model: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadTokens: number | null;
+  toolCalls: AgyHistoryToolCall[];
+}
+
+export interface AgyHistorySessionDetail {
+  session: AgyHistorySession;
+  events: AgyHistoryEvent[];
+  hasMore: boolean;
+  nextBeforeStep: number | null;
+}
+
+export interface AgyHistoryTrashItem {
+  profile: string;
+  id: string;
+  title: string;
+  deletedAt: string | null;
+  status: AgyHistoryStatus;
+  recordCount: number;
+  transcriptBytes: number;
+}
+
+export async function getAgyHistoryOverview(signal?: AbortSignal): Promise<AgyHistoryOverview> {
+  return request<AgyHistoryOverview>("/api/local/agy-history/profiles", { signal });
+}
+
+export async function listAgyHistorySessions(
+  filters: { profile?: string; query?: string; status?: string } = {},
+  signal?: AbortSignal,
+): Promise<AgyHistorySession[]> {
+  const query = new URLSearchParams();
+  if (filters.profile) query.set("profile", filters.profile);
+  if (filters.query) query.set("q", filters.query);
+  if (filters.status) query.set("status", filters.status);
+  const data = await request<{ sessions: AgyHistorySession[] }>(
+    "/api/local/agy-history/sessions" + (query.size ? "?" + query.toString() : ""),
+    { signal },
+  );
+  return data.sessions;
+}
+
+export async function getAgyHistorySession(
+  profile: string,
+  sessionId: string,
+  beforeStep?: number,
+  signal?: AbortSignal,
+): Promise<AgyHistorySessionDetail> {
+  const query = new URLSearchParams();
+  if (beforeStep !== undefined) query.set("beforeStep", String(beforeStep));
+  return request<AgyHistorySessionDetail>(
+    "/api/local/agy-history/sessions/" + encodeURIComponent(profile) + "/" + encodeURIComponent(sessionId)
+      + (query.size ? "?" + query.toString() : ""),
+    { signal },
+  );
+}
+
+export async function trashAgyHistorySession(profile: string, sessionId: string): Promise<void> {
+  await request(
+    "/api/local/agy-history/sessions/" + encodeURIComponent(profile) + "/" + encodeURIComponent(sessionId) + "/trash",
+    { method: "POST", body: JSON.stringify({ confirmSessionId: sessionId }) },
+  );
+}
+
+export async function listAgyHistoryTrash(profile?: string, signal?: AbortSignal): Promise<AgyHistoryTrashItem[]> {
+  const query = new URLSearchParams();
+  if (profile) query.set("profile", profile);
+  const data = await request<{ items: AgyHistoryTrashItem[] }>(
+    "/api/local/agy-history/trash" + (query.size ? "?" + query.toString() : ""),
+    { signal },
+  );
+  return data.items;
+}
+
+export async function restoreAgyHistorySession(profile: string, sessionId: string): Promise<void> {
+  await request(
+    "/api/local/agy-history/trash/" + encodeURIComponent(profile) + "/" + encodeURIComponent(sessionId) + "/restore",
+    { method: "POST" },
+  );
+}
+
+export async function purgeAgyHistorySession(profile: string, sessionId: string): Promise<void> {
+  await request(
+    "/api/local/agy-history/trash/" + encodeURIComponent(profile) + "/" + encodeURIComponent(sessionId),
+    { method: "DELETE", body: JSON.stringify({ confirmSessionId: sessionId }) },
+  );
+}
+
 export async function createAiChatThread(input: {
   projectId: string;
   issueId?: string;
