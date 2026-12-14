@@ -1,6 +1,6 @@
-# AGY Session Manager
+# AGY Project Intelligence
 
-This module adds a local history browser for four configured AGY profiles:
+This module adds a local Agent Project Overview and a drill-down session history browser for four configured AGY profiles:
 
 - dreamly
 - feiyushaw
@@ -33,3 +33,14 @@ No original session is moved or deleted during startup or scanning. The move-to-
 The manager does not invoke the AGY CLI, change AGY settings, tokens, hooks, or other profile configuration. The API is local-only under /api/local/agy-history; it is not available through the cloud proxy.
 
 The storage figures in this first increment count transcript bytes, not every media attachment or task log. Task-log inspection and full storage accounting can be added as a later increment.
+
+
+## Project overview
+
+The default Agent view aggregates sessions into project groups. A normalized workspace path is the preferred identity; the AGY project id is the fallback. Sessions without either are kept in profile-specific unassigned groups so unrelated work is not merged.
+
+Each project card exposes the latest user request, latest Agent response, recent session activity, observed tool names, profile coverage, and execution-state counts. These are transcript-derived observations, not an AI-generated project assessment. A session marked Completed only describes that session's observed lifecycle; it does not imply that the overall project is complete.
+
+The project API is available at GET /api/local/agy-history/projects and accepts an optional profile filter. The existing session timeline and Trash operations remain available through the Session History drill-down.
+
+Project metadata is re-read when either conversation_summaries.db or a project JSON file changes. Transcript summaries remain cached by transcript file fingerprint, while project ownership is reapplied on cache hits so metadata changes do not leave stale project assignments.
