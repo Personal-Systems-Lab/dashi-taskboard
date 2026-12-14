@@ -117,11 +117,17 @@ export function AgentProjectsView({
     });
   }, [overview, query]);
 
+  useEffect(() => {
+    if (visibleProjects.length > 0 && !visibleProjects.some((project) => project.id === selectedProjectId)) {
+      setSelectedProjectId(visibleProjects[0].id);
+    } else if (visibleProjects.length === 0 && selectedProjectId) {
+      setSelectedProjectId("");
+    }
+  }, [selectedProjectId, visibleProjects]);
+
   const selectedProject = useMemo(
-    () => visibleProjects.find((project) => project.id === selectedProjectId)
-      ?? overview?.projects.find((project) => project.id === selectedProjectId)
-      ?? null,
-    [overview, selectedProjectId, visibleProjects],
+    () => visibleProjects.find((project) => project.id === selectedProjectId) ?? null,
+    [selectedProjectId, visibleProjects],
   );
   const profileOptions = overview?.profiles ?? [];
 
