@@ -23,13 +23,15 @@ async function createFixture(profileSpecs) {
   await mkdir(projectsDirectory, { recursive: true });
 
   const profileRoots = {};
+  const databasePaths = {};
   for (const spec of profileSpecs) {
     const root = path.join(profilesDirectory, spec.profile);
     const sessionDirectory = path.join(root, "brain", spec.sessionId, ".system_generated", "logs");
     await mkdir(sessionDirectory, { recursive: true });
     profileRoots[spec.profile] = root;
+    databasePaths[spec.profile] = path.join(root, "conversation_summaries.db");
 
-    const database = new DatabaseSync(path.join(root, "conversation_summaries.db"));
+    const database = new DatabaseSync(databasePaths[spec.profile]);
     database.exec(
       "create table conversation_summaries (" +
       "conversation_id text, project_id text, title text, workspace_uris text, status text)",
