@@ -180,7 +180,7 @@ function normalizeWorkspaceUri(value) {
       if (/^\/[A-Za-z]:\//.test(pathname)) pathname = pathname.slice(1);
       return pathname.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
     }
-    return (url.origin + decodeURIComponent(url.pathname)).replace(/\/+$/, "");
+    return (url.protocol + "//" + url.host + decodeURIComponent(url.pathname)).replace(/\/+$/, "");
   } catch {
     const normalized = path.isAbsolute(input) ? path.normalize(input) : input;
     return normalized.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -625,9 +625,7 @@ export function createAgyHistoryService(options = {}) {
       return Date.parse(right.lastActivityAt || "") - Date.parse(left.lastActivityAt || "");
     });
 
-    const configuredProfiles = filters.profile
-      ? [filters.profile].filter((profile) => roots.has(profile))
-      : PROFILE_NAMES.filter((profile) => roots.has(profile));
+    const configuredProfiles = PROFILE_NAMES.filter((profile) => roots.has(profile));
     return {
       configured: roots.size > 0,
       configError: parsed.error,
